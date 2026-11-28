@@ -218,56 +218,91 @@ flowchart TD
 ## 2. Booking Sequence Diagram
 
 ```mermaid
+
 sequenceDiagram
+    autonumber
     actor User
     participant FE as Frontend
     participant BS as BookingService
-    participant FS as FlightService
     participant DS as DuffelService
+    participant PS as PaymentService
     participant DB as Database
     participant Duffel as Duffel API
-    participant PS as PaymentService
 
-    User->>FE: Search for flights
-    FE->>FS: Search request
-    FS->>DS: Get flight offers
-    DS->>Duffel: Search offers
-    Duffel-->>DS: Available offers
-    DS-->>FS: Flight offers
-    FS-->>FE: Display offers
-    FE-->>User: Show available flights
+    User->>FE: Select flight and submit passengers
+    FE->>BS: bookFlight(userId, offerId, passengers)
 
-    User->>FE: Select flight
-    FE->>BS: Start booking
-    BS->>DS: Retrieve latest offer
-    DS->>Duffel: GET offer details
+    BS->>DS: getOffer(offerId)
+    DS->>Duffel: GET /air/offers/{offerId}
     Duffel-->>DS: Offer details
-    DS-->>BS: Validated offer
+    DS-->>BS: Offer
 
-    BS-->>FE: Request passenger information
-    User->>FE: Submit passenger details
-    FE->>BS: Passenger information
+    BS->>BS: Check offer expiration
     BS->>BS: Validate passenger details
 
-    BS-->>FE: Display booking summary
-    User->>FE: Confirm booking
-    FE->>BS: Confirm booking
+    alt Offer expired or invalid
+        BS-->>FE: Return validation error
+        FE-->>User: Display error
+    else Offer and passengers valid
+        BS->>DB: Create booking (PENDING)
+        DB-->>BS: Booking ID
 
-    opt Payment or authorization required at this stage
-        BS->>PS: Process payment or authorization
-        PS-->>BS: Payment result
+        BS-->>FE: Display booking summary
+        FE-->>User: Request confirmation
+
+        alt User cancels
+            User->>FE: Cancel booking
+            FE->>BS: Cancel checkout
+            BS->>DB: Update status (CANCELLED)
+            BS-->>FE: Booking cancelled
+
+        else User confirms
+            User->>FE: Confirm booking
+            FE->>BS: Confirm booking
+
+            BS->>PS: Process payment
+            PS-->>BS: Payment result
+
+            alt Payment failed
+                BS->>DB: Update status (PAYMENT_FAILED)
+                BS-->>FE: Payment failed
+                FE-->>User: Display payment error
+
+            else Payment successful
+                BS->>DB: Save payment reference
+                BS->>DS: Create order(offer, passengers, payment)
+                DS->>Duffel: POST /air/orders
+                Duffel-->>DS: Order response
+
+                alt HTTP 201 - Order created
+                    DS-->>BS: Order details
+                    BS->>DB: Save Duffel order and reference
+                    BS->>DB: Update status (CONFIRMED)
+                    BS-->>FE: Booking confirmed
+                    FE-->>User: Display confirmation
+
+                else HTTP 200 - Await order details
+                    DS-->>BS: Successful response
+                    BS->>DB: Update status (PROCESSING)
+                    BS-->>FE: Booking processing
+                    FE-->>User: Display pending confirmation
+
+                else HTTP 202 - Async processing
+                    DS-->>BS: Accepted response
+                    BS->>DB: Update status (PROCESSING)
+                    BS-->>FE: Booking processing
+                    FE-->>User: Display pending confirmation
+
+                else Error or uncertain outcome
+                    DS-->>BS: Error response
+                    BS->>DB: Update status (REQUIRES_RECONCILIATION)
+                    BS-->>FE: Booking requires review
+                    FE-->>User: Display booking status
+                end
+            end
+        end
     end
 
-    BS->>DS: Create flight order
-    DS->>Duffel: POST /air/orders
-    Duffel-->>DS: Order response
-    DS-->>BS: Order details
-
-    BS->>DB: Save booking and order details
-    DB-->>BS: Booking saved
-
-    BS-->>FE: Booking result
-    FE-->>User: Display confirmation
 ```
 
 ---
@@ -402,53 +437,57 @@ Duffel supports cancellation workflows for eligible orders. The backend should c
 ## 1. Cancellation Flowchart
 
 ```mermaid
+
 flowchart TD
-    A([Start]) --> B[User requests cancellation]
+    A([User requests cancellation]) --> B[Receive booking ID]
     B --> C[Retrieve booking from database]
-    C --> D{Booking exists and belongs to user?}
+    C --> D{Booking belongs to user?}
 
-    D -->|No| E[Return booking not found]
-    D -->|Yes| F{Already cancelled?}
+    D -- No --> E[Return unauthorized or not found]
+    D -- Yes --> F{Booking already cancelled?}
 
-    F -->|Yes| G[Return already cancelled]
-    F -->|No| H[Retrieve Duffel order]
+    F -- Yes --> G[Return already cancelled]
+    F -- No --> H[Get order from Duffel]
 
-    H --> I[Check available actions]
-    I --> J{Cancellation supported?}
+    H --> I[Check available_actions]
+    I --> J{Cancel action available?}
 
-    J -->|No| K[Inform user manual cancellation is required]
-    J -->|Yes| L[Request cancellation quote]
+    J -- No --> K[Inform user manual cancellation required]
+    J -- Yes --> L[Request cancellation quote]
 
-    L --> M{Quote received?}
-    M -->|No| N[Return cancellation quote error]
-    M -->|Yes| O[Save quote and display refund details]
+    L --> M[POST /air/order_cancellations]
+    M --> N{Quote successfully created?}
 
-    O --> P{User confirms cancellation?}
-    P -->|No| Q[Mark quote as rejected]
-    P -->|Yes| R{Quote still valid?}
+    N -- No --> O[Handle Duffel error]
+    N -- Yes --> P[Extract refund details]
 
-    R -->|No| S[Request a new cancellation quote]
-    S --> L
+    P --> Q[Display refund amount and method]
+    Q --> R{User confirms cancellation?}
 
-    R -->|Yes| T[Confirm cancellation with Duffel]
-    T --> U{Cancellation successful?}
+    R -- No --> S([Keep booking active])
+    R -- Yes --> T{Quote expired?}
 
-    U -->|No| V[Mark as pending review and reconcile]
-    U -->|Yes| W[Save cancellation details]
-    W --> X[Update booking status to CANCELLED]
+    T -- Yes --> L
+    T -- No --> U[Confirm cancellation with Duffel]
 
-    X --> Y{Customer refund required?}
-    Y -->|No| Z[Complete cancellation]
-    Y -->|Yes| AA[Request refund through payment gateway]
+    U --> V[POST /air/order_cancellations/id/actions/confirm]
+    V --> W{Cancellation confirmed?}
 
-    AA --> AB{Refund successful?}
-    AB -->|No| AC[Mark refund as pending or failed]
-    AB -->|Yes| AD[Mark refund as completed]
+    W -- No --> X[Handle error and reconcile order]
+    W -- Yes --> Y[Save cancellation details]
 
-    AC --> Z
-    AD --> Z
-    Z --> AE[Notify user]
-    AE --> AF([End])
+    Y --> Z[Update booking status to CANCELLED]
+    Z --> AA{Customer refund required?}
+
+    AA -- Yes --> AB[Refund customer through payment gateway]
+    AB --> AC{Customer refund successful?}
+    AC -- No --> AD[Mark refund as PENDING]
+    AC -- Yes --> AE[Mark refund as COMPLETED]
+
+    AA -- No --> AE
+    AD --> AF([Notify customer and support])
+    AE --> AF
+
 ```
 
 ### Cancellation Process Explanation
@@ -472,78 +511,106 @@ flowchart TD
 ## 2. Cancellation Sequence Diagram
 
 ```mermaid
+
 sequenceDiagram
+    autonumber
     actor User
     participant FE as Frontend
     participant BS as BookingService
-    participant DB as Database
     participant DS as DuffelService
-    participant Duffel as Duffel API
     participant PS as PaymentService
+    participant DB as Database
+    participant Duffel as Duffel API
 
-    User->>FE: Request cancellation
-    FE->>BS: POST /api/bookings/{id}/cancellation
+    User->>FE: Request booking cancellation
+    FE->>BS: cancelBooking(userId, bookingId)
 
-    BS->>DB: Find booking by ID and user ID
+    BS->>DB: Find booking
     DB-->>BS: Booking details
-    BS->>BS: Validate ownership and booking status
 
-    alt Booking invalid or already cancelled
-        BS-->>FE: Return appropriate error
+    BS->>BS: Verify ownership and booking status
+
+    alt Booking not found or unauthorized
+        BS-->>FE: Booking not found
         FE-->>User: Display error
-    else Booking is eligible for checking
-        BS->>DS: Retrieve Duffel order
-        DS->>Duffel: GET /air/orders/{orderId}
-        Duffel-->>DS: Order and available actions
+
+    else Already cancelled
+        BS-->>FE: Already cancelled
+        FE-->>User: Display message
+
+    else Booking can be cancelled
+        BS->>DS: getOrder(duffelOrderId)
+        DS->>Duffel: GET /air/orders/{id}
+        Duffel-->>DS: Order details
         DS-->>BS: Order details
 
-        alt Cancellation not supported
+        BS->>BS: Check available_actions
+
+        alt Cancel action unavailable
             BS-->>FE: Manual cancellation required
             FE-->>User: Display instructions
-        else Cancellation supported
-            BS->>DS: Request cancellation quote
+
+        else Cancellation available
+            BS->>DS: createCancellationQuote(orderId)
             DS->>Duffel: POST /air/order_cancellations
             Duffel-->>DS: Cancellation quote
             DS-->>BS: Quote details
 
             BS->>DB: Save cancellation quote
             BS-->>FE: Return refund details
-            FE-->>User: Display cancellation summary
+            FE-->>User: Display refund amount and method
 
-            User->>FE: Confirm cancellation
-            FE->>BS: Confirm cancellation
+            alt User rejects cancellation
+                User->>FE: Reject cancellation
+                FE->>BS: Reject quote
+                BS->>DB: Update cancellation status (REJECTED)
+                BS-->>FE: Keep booking active
 
-            BS->>DB: Check quote and expiry
-            DB-->>BS: Quote information
+            else User confirms cancellation
+                User->>FE: Confirm cancellation
+                FE->>BS: confirmCancellation(quoteId)
 
-            alt Quote expired
-                BS-->>FE: Request new quote
-                FE-->>User: Display updated quote
-            else Quote valid
-                BS->>DS: Confirm cancellation
-                DS->>Duffel: POST cancellation confirmation
-                Duffel-->>DS: Cancellation result
-                DS-->>BS: Result
+                BS->>BS: Check quote expiration
 
-                alt Cancellation failed or uncertain
-                    BS->>DB: Mark as pending review
-                    BS-->>FE: Return pending status
-                else Cancellation successful
-                    BS->>DB: Save cancellation
-                    BS->>DB: Update booking status
+                alt Quote expired
+                    BS-->>FE: Quote expired
+                    FE-->>User: Request new quote
 
-                    opt Customer refund required
-                        BS->>PS: Refund customer
-                        PS-->>BS: Refund result
-                        BS->>DB: Update refund status
+                else Quote valid
+                    BS->>DS: confirmCancellation(quoteId)
+                    DS->>Duffel: POST /air/order_cancellations/{id}/actions/confirm
+                    Duffel-->>DS: Cancellation response
+                    DS-->>BS: Cancellation result
+
+                    alt Cancellation failed or uncertain
+                        BS->>DB: Update status (REQUIRES_REVIEW)
+                        BS-->>FE: Cancellation under review
+                        FE-->>User: Display pending status
+
+                    else Cancellation confirmed
+                        BS->>DB: Save cancellation details
+                        BS->>DB: Update booking status (CANCELLED)
+
+                        opt Customer refund required
+                            BS->>PS: refundCustomer(amount)
+                            PS-->>BS: Refund result
+
+                            alt Refund successful
+                                BS->>DB: Update refund status (COMPLETED)
+                            else Refund failed
+                                BS->>DB: Update refund status (PENDING)
+                            end
+                        end
+
+                        BS->>BS: Notify customer
+                        BS-->>FE: Cancellation result
+                        FE-->>User: Display cancellation confirmation
                     end
-
-                    BS-->>FE: Return cancellation result
-                    FE-->>User: Display result
                 end
             end
         end
     end
+
 ```
 
 ### Important Cancellation Design Decisions
