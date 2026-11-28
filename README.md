@@ -159,37 +159,45 @@ This diagram describes the process of booking a flight using Duffel.
 
 ```mermaid
 flowchart TD
-    A([Start]) --> B[User searches for flights]
-    B --> C[Backend requests offers from Duffel]
-    C --> D[Display available flights]
-    D --> E[User selects a flight]
-    E --> F[Retrieve latest offer details]
-    F --> G{Offer valid and available?}
+    A([User selects flight]) --> B[Retrieve selected offer]
+    B --> C{Offer expired?}
 
-    G -->|No| H[Inform user and request a new search]
-    H --> B
+    C -- Yes --> D[Ask user to search again]
+    C -- No --> E[Collect passenger details]
 
-    G -->|Yes| I[Collect passenger details]
-    I --> J[Validate passenger information]
-    J --> K{Valid details?}
+    E --> F[Validate passengers]
+    F --> G{Valid?}
+    G -- No --> E
+    G -- Yes --> H[Collect additional services]
 
-    K -->|No| I
-    K -->|Yes| L[Display booking summary]
+    H --> I[Calculate accurate final price]
+    I --> J[Display booking summary]
+    J --> K{User confirms?}
 
-    L --> M{User confirms booking?}
-    M -->|No| N[Cancel booking process]
-    M -->|Yes| O[Handle payment according to integration flow]
+    K -- No --> Z([Checkout cancelled])
+    K -- Yes --> L[Collect customer payment]
 
-    O --> P{Payment or authorization successful?}
-    P -->|No| Q[Return payment error]
-    P -->|Yes| R[Create order through Duffel]
+    L --> M{Payment successful?}
+    M -- No --> N[Handle payment failure]
+    N --> Z
 
-    R --> S{Order created?}
-    S -->|No| T[Handle failure and reconcile payment if needed]
-    S -->|Yes| U[Save order and booking details]
+    M -- Yes --> O[Create Duffel order]
+    O --> P{Duffel response}
 
-    U --> V[Return booking confirmation]
-    V --> W([End])
+    P -- 201 --> Q[Save order and booking reference]
+    P -- 200 --> R[Booking confirmed, await order details]
+    P -- 202 --> S[Await webhook notification]
+    P -- Error --> T[Handle error and reconcile outcome]
+
+    R --> U[Retrieve order details]
+    S --> V{Webhook event}
+    V -- order.created --> U
+    V -- order.creation_failed --> T
+
+    U --> Q
+    Q --> W[Update booking status]
+    W --> X[Send confirmation to customer]
+    X --> Y([Booking completed])
 ```
 
 ### Booking Process Explanation
