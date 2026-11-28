@@ -886,4 +886,4 @@ The exact API endpoints and cancellation rules depend on the hotel provider sele
 
 ---
 
-**Note:** This README describes the intended system design. Update the technology stack, hotel provider, endpoint details, and diagrams as the implementation evolves.
+
