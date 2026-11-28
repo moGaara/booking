@@ -213,7 +213,7 @@ flowchart TD
 9. **Persistence:** The system stores the resulting order ID and booking information in its database.
 10. **Confirmation:** The user receives the booking result.
 
-> **Important:** The exact payment and order-creation sequence depends on the Duffel payment model being used. Do not assume that every integration must collect the customer's payment before creating the Duffel order.
+
 
 ## 2. Booking Sequence Diagram
 
@@ -424,7 +424,7 @@ sequenceDiagram
 | Customer payment status | Local database |
 | Cancellation status | Local database and provider |
 
-> **Design consideration:** Avoid calling external providers for every booking in the booking-list endpoint. Retrieve the list from your database, then fetch the latest provider information when the user opens an individual booking. Store enough booking information locally to display essential details if a provider is temporarily unavailable.
+
 
 ---
 
@@ -506,7 +506,7 @@ flowchart TD
 12. If a customer refund is required, the payment service handles it separately.
 13. The user receives the cancellation result.
 
-> **Important:** A cancellation quote is not the same as a confirmed cancellation. The user must explicitly confirm the cancellation, and the backend must handle quote expiration and uncertain API outcomes.
+> 
 
 ## 2. Cancellation Sequence Diagram
 
@@ -613,13 +613,7 @@ sequenceDiagram
 
 ```
 
-### Important Cancellation Design Decisions
 
-- **Booking cancellation and payment refund are separate lifecycles.** A booking can be cancelled while the customer's refund is still pending.
-- Never assume that the airline's refund is automatically transferred to the customer through your payment gateway.
-- Handle non-refundable fares and airline credits.
-- Validate quote expiration before confirmation.
-- Avoid blindly retrying a cancellation request after a timeout. First reconcile the order and cancellation status with Duffel.
 
 ---
 
@@ -730,7 +724,7 @@ Stores cancellation quotes and cancellation attempts.
 
 ---
 
-## 3. Suggested Status Enums
+## 3.  Status Enums
 
 ### BookingStatus
 
